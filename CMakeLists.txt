@@ -105,3 +105,19 @@ include(missionpack)
 
 include(post_configure)
 include(installer)
+
+set(QAML_MOD_DIR "C:/Program Files (x86)/Steam/steamapps/common/Quake 3 Arena/QAML")
+set(QAML_VM_ROOT "${CMAKE_BINARY_DIR}/$<CONFIG>/baseq3")
+
+add_custom_target(qaml_package
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${QAML_MOD_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E tar cf
+        "${QAML_MOD_DIR}/pak0.pk3"
+        --format=zip
+        vm/qagame.qvm
+
+    WORKING_DIRECTORY "${QAML_VM_ROOT}"
+    VERBATIM
+)
+
+add_dependencies(qaml_package qagameqvm_baseq3)
