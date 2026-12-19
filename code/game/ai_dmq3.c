@@ -5213,10 +5213,39 @@ void BotSetupAlternativeRouteGoals(void) {
 QAML Functions
 */
 
+static int
+qaml_firsth(bot_state_t *bs)
+{
+	int i;
+	gentity_t *ent;
+
+	for (i = 0; i < level.maxclients; i++) {
+		ent = &g_entities[i];
+		if (i == bs->client
+			|| !ent->inuse
+			|| !ent->client
+			|| ent->client->pers.connected != CON_CONNECTED
+			|| ent->r.svFlags & SVF_BOT
+			|| ent->client->sess.sessionTeam == TEAM_SPECTATOR
+			|| ent->health <= 0) {
+			continue;
+		}
+		return i;
+	}
+	return -1;
+}
+
+// internal bot logic
 static void
-QAML_Think(bot_state_t *bs, 
+qaml_think(bot_state_t *bs, 
 	float thinktime)
 {
+	playerState_t ps;
+	bot_goal_t goal;
+	bot_moveresult_t move;
+	int cost;
+	memset(&goal, 0, sizeof(goal));
+
 	if (BotIsObserver(bs) || BotIntermission(bs))
 		return;
 
@@ -5225,7 +5254,21 @@ QAML_Think(bot_state_t *bs,
 		return;
 	}
 
-	trap_EA_MoveForward(bs->client);
+	ps.clientNum = qaml_firsth(bs);
+	if (ps.clientNum < 0 || !BotAI_GetClientState(ps.clientNum, &ps)) return;
+	
+	VectorCopy(ps.origin, goal.origin);
+	VectorSet(goal.mins, -8, -8, -8);
+	VectorSet(goal.maxs, 8, 8, 8);
+	goal.areanum = BotPointAreaNum(ps.origin);
+	if (!bs->areanum || !goal.areanum)
+		return;
+	cost = trap_AAS_AreaTravelTimeToGoalArea(
+		bs->areanum, bs->origin, goal.areanum, TFL_DEFAULT);
+	if (!cost || trap_BotTouchingGoal(bs->origin, &goal))
+		return;
+	BotSetupForMovement(bs);
+	trap_BotMoveToGoal(&move, bs->ms, &goal, TFL_DEFAULT);
 }
 
 /*
@@ -5278,7 +5321,7 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	}
 	//check the console messages
 	BotCheckConsoleMessages(bs);
-	QAML_Think(bs, thinktime);
+	qaml_think(bs, thinktime);
 
 	/*
 	//if not in the intermission and not in observer mode
