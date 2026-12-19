@@ -5210,6 +5210,25 @@ void BotSetupAlternativeRouteGoals(void) {
 }
 
 /*
+QAML Functions
+*/
+
+static void
+QAML_Think(bot_state_t *bs, 
+	float thinktime)
+{
+	if (BotIsObserver(bs) || BotIntermission(bs))
+		return;
+
+	if (BotIsDead(bs)) {
+		trap_EA_Respawn(bs->client);
+		return;
+	}
+
+	trap_EA_MoveForward(bs->client);
+}
+
+/*
 ==================
 BotDeathmatchAI
 ==================
@@ -5259,6 +5278,9 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	}
 	//check the console messages
 	BotCheckConsoleMessages(bs);
+	QAML_Think(bs, thinktime);
+
+	/*
 	//if not in the intermission and not in observer mode
 	if (!BotIntermission(bs) && !BotIsObserver(bs)) {
 		//do team AI
@@ -5295,6 +5317,7 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	//
 	bs->lastframe_health = bs->inventory[INVENTORY_HEALTH];
 	bs->lasthitcount = bs->cur_ps.persistant[PERS_HITS];
+	*/
 }
 
 /*
