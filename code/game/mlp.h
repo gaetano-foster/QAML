@@ -6,7 +6,6 @@
 #define VISIBILITY_THRESHOLD    (0.5f)
 #define MEMORY_SPEED            (0.01f)
 #define CLIENT_MAX              (8)
-struct bot_state_s;
 
 enum network_inputs {
     /* Target Position */
@@ -56,15 +55,16 @@ struct network_state {
     float inputs[INPUT_SIZE];
     float hidden[NUM_HIDDEN][HIDDEN_SIZE];
     float outputs[OUTPUT_SIZE];
+    vec3_t target_pos; 
 };
 
 void
-mlp_collect_input(struct bot_state_s *bs, float *inputs);
+mlp_collect_input(bot_state_t *bs, float *inputs);
 
 void
 mlp_forward(struct network *network, struct network_state *state);
 
 void
-mlp_apply_output(struct bot_state_s *bs, float *outputs);
+mlp_apply_output(bot_state_t *bs, float *outputs);
 
 #endif

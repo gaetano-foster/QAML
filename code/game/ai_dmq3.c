@@ -5213,6 +5213,8 @@ void BotSetupAlternativeRouteGoals(void) {
 QAML Functions
 */
 
+#include "mlp.h"
+
 static int
 qaml_firsth(bot_state_t *bs)
 {
@@ -5225,7 +5227,6 @@ qaml_firsth(bot_state_t *bs)
 			|| !ent->inuse
 			|| !ent->client
 			|| ent->client->pers.connected != CON_CONNECTED
-			|| ent->r.svFlags & SVF_BOT
 			|| ent->client->sess.sessionTeam == TEAM_SPECTATOR
 			|| ent->health <= 0) {
 			continue;
@@ -5233,6 +5234,108 @@ qaml_firsth(bot_state_t *bs)
 		return i;
 	}
 	return -1;
+}
+
+/* Tanh Approximation */
+static float
+mlp_tanh(float x)
+{
+	float x2;
+
+	if (x <= -3.0f) return -1.0f;
+	if (x >=  3.0f) return  1.0f;
+
+	x2 = x * x;
+	return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+void
+mlp_forward(struct network *network, 
+	struct network_state *state)
+{
+	int i, j, layer;
+	float sum;
+
+	/* Input -> Hidden */
+	for (i = 0; i < HIDDEN_SIZE; i++) {
+		sum = network->input_biases[i];
+
+		for (j = 0; j < INPUT_SIZE; j++)
+			sum += network->input_weights[i][j] * state->inputs[j];
+		/* ReLU Activation */
+		state->hidden[0][i] = sum > 0.0f ? sum : 0.0f;
+	}
+
+	/* Hidden -> Hidden */
+	for (layer = 1; layer < NUM_HIDDEN; layer++) {
+		for (i = 0; i < HIDDEN_SIZE; i++) {
+			sum = network->hidden_biases[layer - 1][i];
+
+			for (j = 0; j < HIDDEN_SIZE; j++)
+				sum += network->hidden_weights[layer - 1][i][j]
+				* state->hidden[layer - 1][j];
+			/* ReLU Activation */
+			state->hidden[layer][i] = sum > 0.0f ? sum : 0.0f;
+		}
+	}
+
+	/* Hidden -> Output */
+	for (i = 0; i < OUTPUT_SIZE; i++) {
+		sum = network->output_biases[i];
+
+		for (j = 0; j < HIDDEN_SIZE; j++)
+			sum += network->output_weights[i][j]
+			* state->hidden[NUM_HIDDEN - 1][j];
+		/* Tanh Activation */
+		state->outputs[i] = mlp_tanh(sum);
+	}
+}
+
+void
+mlp_collect_input(bot_state_t *bs, 
+	float *inputs)
+{
+	playerState_t ps;
+	vec3_t target_dir, target_angles, forward, right, view = {0};
+
+	ps.clientNum = qaml_firsth(bs);
+	if (ps.clientNum < 0 || !BotAI_GetClientState(ps.clientNum, &ps)) return;
+
+	inputs[IN_TARGET_VISIBLE] = BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 120.0f, ps.clientNum);
+	if (inputs[IN_TARGET_VISIBLE] > VISIBILITY_THRESHOLD) {
+		inputs[IN_TIME_SINCE_SEEN] = 0;
+
+		VectorSubtract(ps.origin, bs->origin, target_dir);
+		view[YAW] = bs->viewangles[YAW];
+		AngleVectors(view, forward, right, NULL);
+
+		inputs[IN_TARGET_FORWARD] = DotProduct(target_dir, forward);
+		inputs[IN_TARGET_RIGHT] = DotProduct(target_dir, right);
+
+		vectoangles(target_dir, target_angles);
+		inputs[IN_TARGET_PITCH] = AngleSubtract(target_angles[PITCH], bs->viewangles[PITCH]) / 180.0f;
+	}
+	else {
+		inputs[IN_TIME_SINCE_SEEN] += MEMORY_SPEED * bs->thinktime;
+	}
+	inputs[IN_CURRENT_PITCH] = AngleSubtract(bs->viewangles[PITCH], 0.0f) / 90.0f;
+
+	inputs[IN_VELOCITY_FORWARD] = 0;
+	inputs[IN_VELOCITY_RIGHT] = 0;
+	inputs[IN_GROUNDED] = 0;
+	inputs[IN_VELOCITY_UP] = 0;
+	inputs[IN_WALL_FRONT] = 0;
+	inputs[IN_WALL_FRONT_RIGHT] = 0;
+	inputs[IN_WALL_RIGHT] = 0;
+	inputs[IN_WALL_LEFT] = 0;
+	inputs[IN_WALL_FRONT_LEFT] = 0;
+}
+
+void
+mlp_apply_output(bot_state_t *bs, 
+	float *outputs)
+{
+
 }
 
 // internal bot logic
