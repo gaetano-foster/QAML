@@ -4,8 +4,8 @@
 #define NUM_HIDDEN              (2)
 #define MAX_TURN_RATE           (360.0f)
 #define VISIBILITY_THRESHOLD    (0.5f)
-#define MEMORY_SPEED            (0.01f)
-#define CLIENT_MAX              (8)
+#define MEMORY_SPEED            (0.1f)
+#define SENSOR_RANGE            (512.0f)
 
 enum network_inputs {
     /* Target Position */
@@ -55,16 +55,16 @@ struct network_state {
     float inputs[INPUT_SIZE];
     float hidden[NUM_HIDDEN][HIDDEN_SIZE];
     float outputs[OUTPUT_SIZE];
-    vec3_t target_pos; 
+    vec3_t target_pos; // last known
 };
 
 void
-mlp_collect_input(bot_state_t *bs, float *inputs);
+mlp_collect_input(bot_state_t *bs, struct network_state *state);
 
 void
 mlp_forward(struct network *network, struct network_state *state);
 
 void
-mlp_apply_output(bot_state_t *bs, float *outputs);
+mlp_apply_output(bot_state_t *bs, struct network_state *state);
 
 #endif
