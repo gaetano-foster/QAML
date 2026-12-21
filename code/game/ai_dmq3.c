@@ -5260,9 +5260,15 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	}
 	//check the console messages
 	BotCheckConsoleMessages(bs);
-	qaml_think(bs, thinktime);
+	ClientName(bs->client, name, sizeof(name));
 
-	/*
+	if (Q_stricmp(name, "Keel") == 0) { // only replace Keel bot AI
+		qaml_think(bs, thinktime);
+		bs->lastframe_health = bs->inventory[INVENTORY_HEALTH];
+		bs->lasthitcount = bs->cur_ps.persistant[PERS_HITS];
+		return;
+	}
+
 	//if not in the intermission and not in observer mode
 	if (!BotIntermission(bs) && !BotIsObserver(bs)) {
 		//do team AI
@@ -5299,7 +5305,6 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	//
 	bs->lastframe_health = bs->inventory[INVENTORY_HEALTH];
 	bs->lasthitcount = bs->cur_ps.persistant[PERS_HITS];
-	*/
 }
 
 /*
