@@ -5263,7 +5263,7 @@ void BotDeathmatchAI(bot_state_t *bs, float thinktime) {
 	ClientName(bs->client, name, sizeof(name));
 
 	if (Q_stricmp(name, "Keel") == 0) { // only replace Keel bot AI
-		qaml_think(bs, thinktime);
+		qaml_train_tick(bs);
 		bs->lastframe_health = bs->inventory[INVENTORY_HEALTH];
 		bs->lasthitcount = bs->cur_ps.persistant[PERS_HITS];
 		return;
@@ -5431,7 +5431,7 @@ void BotSetupDeathmatchAI(void) {
 	char model[128];
 
 	if (!network_initialized) {
-		mlp_init(&network);
+		qaml_train_init();
 		network_initialized = 1;
 	}
 
