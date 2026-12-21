@@ -7,6 +7,10 @@
 #define MEMORY_SPEED            (0.1f)
 #define SENSOR_RANGE            (512.0f)
 
+extern struct network_state brains[MAX_CLIENTS];
+extern struct network network;
+extern int network_initialized;
+
 enum network_inputs {
     /* Target Position */
     IN_TARGET_VISIBLE,
@@ -66,5 +70,14 @@ mlp_forward(struct network *network, struct network_state *state);
 
 void
 mlp_apply_output(bot_state_t *bs, struct network_state *state);
+
+void 
+mlp_init(struct network *network);
+
+void 
+qaml_reset(int client);
+
+void 
+qaml_think(bot_state_t *bs, float thinktime);
 
 #endif

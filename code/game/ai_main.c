@@ -55,7 +55,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "inv.h"
 #include "syn.h"
 
-
 //bot states
 bot_state_t	*botstates[MAX_CLIENTS];
 //number of bots
