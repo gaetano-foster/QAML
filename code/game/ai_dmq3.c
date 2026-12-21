@@ -5291,51 +5291,199 @@ mlp_forward(struct network *network,
 	}
 }
 
+// Detect wall in direction
+static float
+wall_sensor(bot_state_t *bs, 
+	vec3_t direction)
+{
+	trace_t tr;
+	vec3_t end;
+	gentity_t *ent;
+
+	ent = &g_entities[bs->entitynum];
+
+	VectorMA(bs->origin, SENSOR_RANGE, direction, end);
+
+	trap_Trace(&tr, bs->origin,
+		ent->r.mins, ent->r.maxs, end,
+		bs->entitynum, MASK_PLAYERSOLID & ~CONTENTS_BODY);
+
+	if (tr.startsolid || tr.allsolid)
+		return 0.0f;
+
+	return tr.fraction;
+}
+
 void
 mlp_collect_input(bot_state_t *bs, 
-	float *inputs)
+	struct network_state *state)
 {
+	float *inputs;
+	float scale;
+	int id;
 	playerState_t ps;
-	vec3_t target_dir, target_angles, forward, right, view = {0};
+	vec3_t target_dir, dir, target_angles, forward, right, up, view = {0};
+	inputs = state->inputs;
+	// for now, just the first player it finds (1v1 servers only)
+	id = qaml_firsth(bs);
+	inputs[IN_TARGET_VISIBLE] = 0.0f;
 
-	ps.clientNum = qaml_firsth(bs);
-	if (ps.clientNum < 0 || !BotAI_GetClientState(ps.clientNum, &ps)) return;
+	if (id >= 0 && BotAI_GetClientState(id, &ps)) {
+		inputs[IN_TARGET_VISIBLE] = BotEntityVisible(
+			bs->entitynum, bs->eye, bs->viewangles, 120.0f, id);
 
-	inputs[IN_TARGET_VISIBLE] = BotEntityVisible(bs->entitynum, bs->eye, bs->viewangles, 120.0f, ps.clientNum);
-	if (inputs[IN_TARGET_VISIBLE] > VISIBILITY_THRESHOLD) {
-		inputs[IN_TIME_SINCE_SEEN] = 0;
+		if (inputs[IN_TARGET_VISIBLE] > VISIBILITY_THRESHOLD) {
+			inputs[IN_TIME_SINCE_SEEN] = 0;
+			VectorCopy(ps.origin, state->target_pos); // record player pos
+		}
+		else {
+			inputs[IN_TIME_SINCE_SEEN] += MEMORY_SPEED * bs->thinktime; // count down memory
+			if (inputs[IN_TIME_SINCE_SEEN] > 1.0f)
+				inputs[IN_TIME_SINCE_SEEN] = 1.0f;
+		}
+	}
+	else {
+		inputs[IN_TIME_SINCE_SEEN] = 1.0f;
+	}
 
-		VectorSubtract(ps.origin, bs->origin, target_dir);
-		view[YAW] = bs->viewangles[YAW];
-		AngleVectors(view, forward, right, NULL);
+	view[YAW] = bs->viewangles[YAW];
+	AngleVectors(view, forward, right, up);
 
+	if (inputs[IN_TIME_SINCE_SEEN] < 1.0f) {
+		// target relative position
+		VectorSubtract(state->target_pos, bs->origin, target_dir);
 		inputs[IN_TARGET_FORWARD] = DotProduct(target_dir, forward);
 		inputs[IN_TARGET_RIGHT] = DotProduct(target_dir, right);
 
+		scale = 512.0f + sqrt(
+			inputs[IN_TARGET_FORWARD] * inputs[IN_TARGET_FORWARD] +
+			inputs[IN_TARGET_RIGHT] * inputs[IN_TARGET_RIGHT]);
+
+		inputs[IN_TARGET_FORWARD] /= scale;
+		inputs[IN_TARGET_RIGHT] /= scale;
+
+		// target relative vertical aim
 		vectoangles(target_dir, target_angles);
-		inputs[IN_TARGET_PITCH] = AngleSubtract(target_angles[PITCH], bs->viewangles[PITCH]) / 180.0f;
+		inputs[IN_TARGET_PITCH] = AngleSubtract(target_angles[PITCH],
+			bs->viewangles[PITCH]) / 180.0f;
 	}
 	else {
-		inputs[IN_TIME_SINCE_SEEN] += MEMORY_SPEED * bs->thinktime;
+		inputs[IN_TARGET_FORWARD] = 0.0f;
+		inputs[IN_TARGET_RIGHT] = 0.0f;
+		inputs[IN_TARGET_PITCH] = 0.0f;
 	}
-	inputs[IN_CURRENT_PITCH] = AngleSubtract(bs->viewangles[PITCH], 0.0f) / 90.0f;
 
-	inputs[IN_VELOCITY_FORWARD] = 0;
-	inputs[IN_VELOCITY_RIGHT] = 0;
-	inputs[IN_GROUNDED] = 0;
-	inputs[IN_VELOCITY_UP] = 0;
-	inputs[IN_WALL_FRONT] = 0;
-	inputs[IN_WALL_FRONT_RIGHT] = 0;
-	inputs[IN_WALL_RIGHT] = 0;
-	inputs[IN_WALL_LEFT] = 0;
-	inputs[IN_WALL_FRONT_LEFT] = 0;
+	inputs[IN_CURRENT_PITCH] = AngleSubtract(bs->viewangles[PITCH], 0.0f) / 90.0f;
+	// current velocity
+	inputs[IN_VELOCITY_FORWARD] = Com_Clamp(-1.0f, 1.0f,
+		DotProduct(bs->cur_ps.velocity, forward) / 400.0f);
+	inputs[IN_VELOCITY_RIGHT] = Com_Clamp(-1.0f, 1.0f,
+		DotProduct(bs->cur_ps.velocity, right) / 400.0f);
+	inputs[IN_VELOCITY_UP] = Com_Clamp(-1.0f, 1.0f,
+		DotProduct(bs->cur_ps.velocity, up) / 400.0f);
+	inputs[IN_GROUNDED] = bs->cur_ps.groundEntityNum != ENTITYNUM_NONE;
+	// wall detection
+	inputs[IN_WALL_FRONT] = wall_sensor(bs, forward);
+	inputs[IN_WALL_RIGHT] = wall_sensor(bs, right);
+
+	VectorNegate(right, dir);
+	inputs[IN_WALL_LEFT] = wall_sensor(bs, dir);
+
+	VectorAdd(forward, right, dir);
+	VectorNormalize(dir);
+	inputs[IN_WALL_FRONT_RIGHT] = wall_sensor(bs, dir);
+
+	VectorSubtract(forward, right, dir);
+	VectorNormalize(dir);
+	inputs[IN_WALL_FRONT_LEFT] = wall_sensor(bs, dir);
 }
 
 void
 mlp_apply_output(bot_state_t *bs, 
-	float *outputs)
+	struct network_state *state)
 {
+	float *outputs = state->outputs;
+	float speed, turn_rate, pitch;
+	vec3_t view = {0}, forward, right, dir;
 
+	// movement
+	view[YAW] = bs->viewangles[YAW];
+	AngleVectors(view, forward, right, NULL);
+
+	VectorScale(forward, outputs[OUT_FORWARD], dir);
+	VectorMA(dir, outputs[OUT_STRAFE], right, dir);
+
+	speed = VectorNormalize(dir);
+	speed = Com_Clamp(0.0f, 1.0f, speed) * 400.0f;
+
+	trap_EA_Move(bs->client, dir, speed);
+
+	// camera rotation
+	turn_rate = MAX_TURN_RATE * bs->thinktime;
+
+	bs->ideal_viewangles[YAW] = AngleNormalize360(
+		bs->viewangles[YAW] + outputs[OUT_YAW] * turn_rate);
+
+	pitch = AngleSubtract(bs->viewangles[PITCH], 0.0f);
+	bs->ideal_viewangles[PITCH] = Com_Clamp(-89.0f, 89.0f,
+		pitch + outputs[OUT_PITCH] * turn_rate);
+
+	bs->ideal_viewangles[ROLL] = 0.0f;
+
+	// jumping
+	if (outputs[OUT_JUMP] > 0.0f
+		&& bs->cur_ps.groundEntityNum != ENTITYNUM_NONE)
+		trap_EA_Jump(bs->client);
+}
+
+static struct network_state brains[MAX_CLIENTS];
+static struct network network;
+static int network_initialized;
+
+void
+mlp_init(struct network *network)
+{
+	int i, j, layer;
+	float scale;
+
+	// input -> hidden
+	scale = sqrt(6.0f / INPUT_SIZE);
+
+	for (i = 0; i < HIDDEN_SIZE; i++) {
+		network->input_biases[i] = 0.0f;
+
+		for (j = 0; j < INPUT_SIZE; j++)
+			network->input_weights[i][j] = crandom() * scale;
+	}
+
+	// hidden -> hidden
+	scale = sqrt(6.0f / HIDDEN_SIZE);
+
+	for (layer = 0; layer < NUM_HIDDEN - 1; layer++) {
+		for (i = 0; i < HIDDEN_SIZE; i++) {
+			network->hidden_biases[layer][i] = 0.0f;
+
+			for (j = 0; j < HIDDEN_SIZE; j++)
+				network->hidden_weights[layer][i][j] = crandom() * scale;
+		}
+	}
+
+	// hidden -> output
+	scale = sqrt(6.0f / (HIDDEN_SIZE + OUTPUT_SIZE));
+
+	for (i = 0; i < OUTPUT_SIZE; i++) {
+		network->output_biases[i] = 0.0f;
+
+		for (j = 0; j < HIDDEN_SIZE; j++)
+			network->output_weights[i][j] = crandom() * scale;
+	}
+}
+
+void 
+qaml_reset(int client)
+{
+	memset(&brains[client], 0, sizeof(struct network_state));
+	brains[client].inputs[IN_TIME_SINCE_SEEN] = 1.0f;
 }
 
 // internal bot logic
@@ -5343,35 +5491,18 @@ static void
 qaml_think(bot_state_t *bs, 
 	float thinktime)
 {
-	playerState_t ps;
-	bot_goal_t goal;
-	bot_moveresult_t move;
-	int cost;
-	memset(&goal, 0, sizeof(goal));
-
 	if (BotIsObserver(bs) || BotIntermission(bs))
 		return;
 
 	if (BotIsDead(bs)) {
 		trap_EA_Respawn(bs->client);
+		qaml_reset(bs->client);
 		return;
 	}
 
-	ps.clientNum = qaml_firsth(bs);
-	if (ps.clientNum < 0 || !BotAI_GetClientState(ps.clientNum, &ps)) return;
-	
-	VectorCopy(ps.origin, goal.origin);
-	VectorSet(goal.mins, -8, -8, -8);
-	VectorSet(goal.maxs, 8, 8, 8);
-	goal.areanum = BotPointAreaNum(ps.origin);
-	if (!bs->areanum || !goal.areanum)
-		return;
-	cost = trap_AAS_AreaTravelTimeToGoalArea(
-		bs->areanum, bs->origin, goal.areanum, TFL_DEFAULT);
-	if (!cost || trap_BotTouchingGoal(bs->origin, &goal))
-		return;
-	BotSetupForMovement(bs);
-	trap_BotMoveToGoal(&move, bs->ms, &goal, TFL_DEFAULT);
+	mlp_collect_input(bs, &brains[bs->client]);
+	mlp_forward(&network, &brains[bs->client]);
+	mlp_apply_output(bs, &brains[bs->client]);
 }
 
 /*
@@ -5588,6 +5719,11 @@ BotSetupDeathmatchAI
 void BotSetupDeathmatchAI(void) {
 	int ent, modelnum;
 	char model[128];
+
+	if (!network_initialized) {
+		mlp_init(&network);
+		network_initialized = 1;
+	}
 
 	gametype = trap_Cvar_VariableIntegerValue("g_gametype");
 
