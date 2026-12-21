@@ -16,7 +16,7 @@
 #include "mlp.h" 
 
 struct network_state brains[MAX_CLIENTS] = { 0 };
-struct network network = { 0 };
+struct network *network;
 int network_initialized = 0;
 
 static int
@@ -280,6 +280,42 @@ mlp_init(struct network *network)
 }
 
 void 
+mlp_mutate(struct network *network)
+{
+	int i, j, layer;
+
+	/* Input */
+	for (i = 0; i < HIDDEN_SIZE; i++) {
+		if (random() <= MUTATION_RATE)
+			network->input_biases[i] += crandom() * MUTATION_STRENGTH;
+
+		for (j = 0; j < INPUT_SIZE; j++)
+			if (random() <= MUTATION_RATE)
+				network->input_weights[i][j] += crandom() * MUTATION_STRENGTH;
+	}
+	/* Hidden */ 
+	for (layer = 0; layer < NUM_HIDDEN - 1; layer++) {
+		for (i = 0; i < HIDDEN_SIZE; i++) {
+			if (random() <= MUTATION_RATE)
+				network->hidden_biases[layer][i] += crandom() * MUTATION_STRENGTH;
+			
+			for (j = 0; j < HIDDEN_SIZE; j++)
+				if (random() <= MUTATION_RATE)
+					network->hidden_weights[layer][i][j] += crandom() * MUTATION_STRENGTH;
+		}
+	}
+	/* Output */
+	for (i = 0; i < OUTPUT_SIZE; i++) {
+		if (random() <= MUTATION_RATE)
+			network->output_biases[i] += crandom() * MUTATION_STRENGTH;
+
+		for (j = 0; j < HIDDEN_SIZE; j++)
+			if (random() <= MUTATION_RATE)
+				network->output_weights[i][j] += crandom() * MUTATION_STRENGTH;
+	}
+}
+
+void 
 qaml_reset(int client)
 {
 	memset(&brains[client], 0, sizeof(struct network_state));
@@ -301,6 +337,161 @@ qaml_think(bot_state_t *bs,
 	}
 
 	mlp_collect_input(bs, &brains[bs->client]);
-	mlp_forward(&network, &brains[bs->client]);
+	mlp_forward(network, &brains[bs->client]);
 	mlp_apply_output(bs, &brains[bs->client]);
+}
+
+struct individual {
+	struct network network;
+	float fitness; // performance score
+};
+
+/*
+Tracks the progress of the training process.
+*/
+struct trainer {
+	int generation;				// current generation of networks
+	int current;				// index of network being evaluated
+	float episode_time;			// how long current has been tested in seconds
+	float fitness;				// accumulated performance score of current network
+	float previous_distance;	// bot's distance to target on previous tick
+	int was_dead;				// tracks if bot died
+};
+
+static struct individual pool[POPULATION_SIZE];
+static struct trainer trainer;
+
+void 
+qaml_train_init(void)
+{
+	int i;
+
+	for (i = 0; i < POPULATION_SIZE; i++) {
+		mlp_init(&pool[i].network);
+		pool[i].fitness = 0;
+	}
+	trainer.generation = 0;
+	trainer.current = 0;
+	trainer.episode_time = 0;
+	trainer.fitness = 0;
+	trainer.previous_distance = 0;
+	trainer.was_dead = 1;
+	network = &pool[trainer.current].network;
+}
+
+void 
+qaml_train_tick(bot_state_t *bs)
+{
+	float current_distance = 0;
+	int id;
+	playerState_t ps;
+	vec3_t d;
+	id = qaml_firsth(bs);
+
+	// think
+	qaml_think(bs, bs->thinktime);
+	if (id >= 0 && BotAI_GetClientState(id, &ps)) {
+		VectorSubtract(ps.origin, bs->origin, d);
+		current_distance = VectorLength(d);
+		// calculate fitness
+		// currently training bot to follow player and not die
+		if (BotIsDead(bs) && !trainer.was_dead) // on dying
+			pool[trainer.current].fitness -= 500;
+		if (trainer.was_dead && !BotIsDead(bs)) // on respawning
+			trainer.previous_distance = current_distance;
+
+		trainer.was_dead = BotIsDead(bs); // check if bot died
+		// calculate fitness and reset previous distance
+		pool[trainer.current].fitness += trainer.previous_distance - current_distance;
+		trainer.previous_distance = current_distance;
+	}
+	// increment episode time
+	trainer.episode_time += bs->thinktime;
+	// check for episode end
+	if (trainer.episode_time >= 15) {
+		qaml_reset(bs->client);
+		trainer.fitness = pool[trainer.current].fitness;
+		if (++trainer.current == POPULATION_SIZE) {
+			qaml_next_generation();
+			return;
+		}
+		trainer.episode_time = 0;
+		trainer.previous_distance = 0;
+		trainer.was_dead = 1;
+		network = &pool[trainer.current].network;
+	}
+}
+
+static void
+swap(struct individual *x,
+	struct individual *y)
+{
+	struct individual tmp = *x;
+	*x = *y;
+	*y = tmp;
+}
+
+static int
+split(int start,
+	int end)
+{
+	float p = pool[end].fitness;
+	int k, idx = start;
+
+	for (k = start; k < end; k++)
+		if (pool[k].fitness > p)
+			swap(&pool[idx++], &pool[k]);
+
+	swap(&pool[idx], &pool[end]);
+	return idx;
+}
+
+static void
+sort(int start,
+	int end)
+{
+	int mid;
+
+	if (start >= end) return;
+
+	mid = split(start, end);
+	sort(start, mid - 1);
+	sort(mid + 1, end);
+}
+
+static void
+shuffle_and_zero(void)
+{
+	int i;
+
+	for (i = POPULATION_SIZE - 1; i > 0; i--)
+		swap(&pool[i], &pool[rand() % (i + 1)]);
+
+	for (i = 0; i < POPULATION_SIZE; i++)
+		pool[i].fitness = 0;
+}
+
+void 
+qaml_next_generation(void)
+{
+	int i;
+
+	sort(0, POPULATION_SIZE - 1);
+	
+	// set middle mutated versions of top 4
+	for (i = 4; i < POPULATION_SIZE - 2; i++) {
+		pool[i].network = pool[rand() % 4].network;
+		mlp_mutate(&pool[i].network);
+	}
+	// leave top two alone and mutate 3 and 4
+	mlp_mutate(&pool[2].network);
+	mlp_mutate(&pool[3].network);
+	// initialize the last two networks as random to maintain diversity
+	mlp_init(&pool[POPULATION_SIZE - 2].network);
+	mlp_init(&pool[POPULATION_SIZE - 1].network);
+	// ...
+	shuffle_and_zero();
+	trainer.generation++;
+	trainer.current = 0;
+	network = &pool[trainer.current].network;
 }

@@ -6,9 +6,13 @@
 #define VISIBILITY_THRESHOLD    (0.5f)
 #define MEMORY_SPEED            (0.1f)
 #define SENSOR_RANGE            (512.0f)
+// learning
+#define MUTATION_RATE           (0.1f)
+#define MUTATION_STRENGTH       (0.1f)
+#define POPULATION_SIZE              (16)
 
 extern struct network_state brains[MAX_CLIENTS];
-extern struct network network;
+extern struct network *network;
 extern int network_initialized;
 
 enum network_inputs {
@@ -44,6 +48,9 @@ enum network_outputs {
     OUTPUT_SIZE
 };
 
+/* 
+Contains all weights and biases for a feedforward MLP.
+*/
 struct network {
     float input_weights[HIDDEN_SIZE][INPUT_SIZE];
     float input_biases[HIDDEN_SIZE];
@@ -55,6 +62,9 @@ struct network {
     float output_biases[OUTPUT_SIZE];
 };
 
+/*
+Contains the state of an individual bot.
+*/
 struct network_state {
     float inputs[INPUT_SIZE];
     float hidden[NUM_HIDDEN][HIDDEN_SIZE];
@@ -72,6 +82,9 @@ void
 mlp_apply_output(bot_state_t *bs, struct network_state *state);
 
 void 
+mlp_mutate(struct network *network);
+
+void 
 mlp_init(struct network *network);
 
 void 
@@ -79,5 +92,14 @@ qaml_reset(int client);
 
 void 
 qaml_think(bot_state_t *bs, float thinktime);
+
+void 
+qaml_train_init(void);
+
+void 
+qaml_train_tick(bot_state_t *bs);
+
+void 
+qaml_next_generation(void);
 
 #endif
