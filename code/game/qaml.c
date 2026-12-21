@@ -118,6 +118,31 @@ wall_sensor(bot_state_t *bs,
 	return tr.fraction;
 }
 
+// Detect edge in direction
+static float
+edge_sensor(bot_state_t *bs, 
+	vec3_t direction)
+{
+	trace_t tr;
+	vec3_t start, end, point = {0};
+
+	// locate a point ahead of the bot
+	VectorMA(bs->origin, EDGE_RANGE, direction, start);
+
+	// trace downward past the bot's feet
+	VectorCopy(start, end);
+	end[2] += g_entities[bs->entitynum].r.mins[2];
+	end[2] -= EDGE_DROP;
+
+	trap_Trace(&tr, start, point, point, end,
+		bs->entitynum, MASK_PLAYERSOLID & ~CONTENTS_BODY);
+
+	if (tr.startsolid || tr.allsolid)
+		return 1.0f;
+
+	return tr.fraction == 1.0f ? 1.0f : 0.0f;
+}
+
 void
 mlp_collect_input(bot_state_t *bs, 
 	struct network_state *state)
@@ -186,20 +211,25 @@ mlp_collect_input(bot_state_t *bs,
 	inputs[IN_VELOCITY_UP] = Com_Clamp(-1.0f, 1.0f,
 		DotProduct(bs->cur_ps.velocity, up) / 400.0f);
 	inputs[IN_GROUNDED] = bs->cur_ps.groundEntityNum != ENTITYNUM_NONE;
-	// wall detection
+	// wall/edge detection
 	inputs[IN_WALL_FRONT] = wall_sensor(bs, forward);
+	inputs[IN_EDGE_FRONT] = edge_sensor(bs, forward);
 	inputs[IN_WALL_RIGHT] = wall_sensor(bs, right);
+	inputs[IN_EDGE_RIGHT] = edge_sensor(bs, right);
 
 	VectorNegate(right, dir);
 	inputs[IN_WALL_LEFT] = wall_sensor(bs, dir);
+	inputs[IN_EDGE_LEFT] = edge_sensor(bs, dir);
 
 	VectorAdd(forward, right, dir);
 	VectorNormalize(dir);
 	inputs[IN_WALL_FRONT_RIGHT] = wall_sensor(bs, dir);
+	inputs[IN_EDGE_FRONT_RIGHT] = edge_sensor(bs, dir);
 
 	VectorSubtract(forward, right, dir);
 	VectorNormalize(dir);
 	inputs[IN_WALL_FRONT_LEFT] = wall_sensor(bs, dir);
+	inputs[IN_EDGE_FRONT_LEFT] = edge_sensor(bs, dir);
 }
 
 void
@@ -235,7 +265,7 @@ mlp_apply_output(bot_state_t *bs,
 	bs->ideal_viewangles[ROLL] = 0.0f;
 
 	// jumping
-	if (outputs[OUT_JUMP] > 0.0f
+	if (fabs(outputs[OUT_JUMP]) > JUMP_THRESHOLD
 		&& bs->cur_ps.groundEntityNum != ENTITYNUM_NONE)
 		trap_EA_Jump(bs->client);
 }
@@ -391,18 +421,31 @@ qaml_train_tick(bot_state_t *bs)
 	// think
 	qaml_think(bs, bs->thinktime);
 	if (id >= 0 && BotAI_GetClientState(id, &ps)) {
+		float pitch;
 		VectorSubtract(ps.origin, bs->origin, d);
 		current_distance = VectorLength(d);
 		// calculate fitness
 		// currently training bot to follow player and not die
 		if (BotIsDead(bs) && !trainer.was_dead) // on dying
-			pool[trainer.current].fitness -= 500;
+			pool[trainer.current].fitness -= DEATH_PENALTY;
 		if (trainer.was_dead && !BotIsDead(bs)) // on respawning
 			trainer.previous_distance = current_distance;
 
 		trainer.was_dead = BotIsDead(bs); // check if bot died
 		// calculate fitness and reset previous distance
-		pool[trainer.current].fitness += trainer.previous_distance - current_distance;
+		pool[trainer.current].fitness += trainer.previous_distance - current_distance; // move toward target
+		pool[trainer.current].fitness += brains[bs->client].inputs[IN_TARGET_VISIBLE] * 100 * bs->thinktime; // look at target
+		pool[trainer.current].fitness += brains[bs->client].outputs[OUT_FORWARD] * 10; // punish walking backwards and reward walking forwards
+		pitch = fabs(AngleSubtract(bs->viewangles[PITCH], 0.0f));
+		if (pitch > 30.0f) pool[trainer.current].fitness -= ((pitch - 30.0f) / 60.0f) * 10 * bs->thinktime; // punish excessive pitch
+		pool[trainer.current].fitness -= fabs(brains[bs->client].outputs[OUT_YAW]) * 10 * bs->thinktime; // punish excessive rotation
+		pool[trainer.current].fitness -= 
+			(brains[bs->client].inputs[IN_EDGE_FRONT]
+			+ brains[bs->client].inputs[IN_EDGE_RIGHT]
+			+ brains[bs->client].inputs[IN_EDGE_LEFT]
+			+ brains[bs->client].inputs[IN_EDGE_FRONT_RIGHT]
+			+ brains[bs->client].inputs[IN_EDGE_FRONT_LEFT]) * 100; // avoid edges
+		pool->fitness -= fabs(brains[bs->client].outputs[OUT_JUMP]) * 100; // punish excessive jumping
 		trainer.previous_distance = current_distance;
 	}
 	// increment episode time

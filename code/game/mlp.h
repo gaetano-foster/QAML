@@ -4,13 +4,17 @@
 #define NUM_HIDDEN              (2)
 #define MAX_TURN_RATE           (360.0f)
 #define VISIBILITY_THRESHOLD    (0.5f)
+#define JUMP_THRESHOLD          (0.75f)
 #define MEMORY_SPEED            (0.1f)
 #define SENSOR_RANGE            (512.0f)
+#define EDGE_RANGE              (96.0f)
+#define EDGE_DROP               (64.0f)
 // learning
-#define MUTATION_RATE           (0.15f)
+#define MUTATION_RATE           (0.3f)
 #define MUTATION_STRENGTH       (0.2f)
 #define POPULATION_SIZE         (16)
-#define EPISODE_TIME            (10)
+#define EPISODE_TIME            (5)
+#define DEATH_PENALTY           (300)
 
 extern struct network_state brains[MAX_CLIENTS];
 extern struct network *network;
@@ -35,7 +39,12 @@ enum network_inputs {
     IN_WALL_RIGHT,
     IN_WALL_LEFT,
     IN_WALL_FRONT_LEFT,
-
+    /* Edge Detection */
+    IN_EDGE_FRONT,
+    IN_EDGE_FRONT_RIGHT,
+    IN_EDGE_RIGHT,
+    IN_EDGE_LEFT,
+    IN_EDGE_FRONT_LEFT,
     INPUT_SIZE
 };
 
@@ -45,7 +54,6 @@ enum network_outputs {
     OUT_PITCH,
     OUT_YAW,
     OUT_JUMP,
-
     OUTPUT_SIZE
 };
 
