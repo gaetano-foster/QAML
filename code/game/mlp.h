@@ -7,9 +7,10 @@
 #define MEMORY_SPEED            (0.1f)
 #define SENSOR_RANGE            (512.0f)
 // learning
-#define MUTATION_RATE           (0.1f)
-#define MUTATION_STRENGTH       (0.1f)
-#define POPULATION_SIZE              (16)
+#define MUTATION_RATE           (0.15f)
+#define MUTATION_STRENGTH       (0.2f)
+#define POPULATION_SIZE         (16)
+#define EPISODE_TIME            (10)
 
 extern struct network_state brains[MAX_CLIENTS];
 extern struct network *network;

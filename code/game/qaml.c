@@ -408,7 +408,7 @@ qaml_train_tick(bot_state_t *bs)
 	// increment episode time
 	trainer.episode_time += bs->thinktime;
 	// check for episode end
-	if (trainer.episode_time >= 15) {
+	if (trainer.episode_time >= EPISODE_TIME) {
 		qaml_reset(bs->client);
 		trainer.fitness = pool[trainer.current].fitness;
 		if (++trainer.current == POPULATION_SIZE) {
