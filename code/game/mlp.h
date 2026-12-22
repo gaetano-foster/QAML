@@ -12,13 +12,16 @@
 // learning
 #define MUTATION_RATE           (0.3f)
 #define MUTATION_STRENGTH       (0.2f)
-#define POPULATION_SIZE         (16)
-#define EPISODE_TIME            (5)
-#define DEATH_PENALTY           (300)
-
-extern struct network_state brains[MAX_CLIENTS];
-extern struct network *network;
-extern int network_initialized;
+#define POPULATION_SIZE         (64)
+#define EPISODE_TIME            (20)
+#define W_CLOSE      (1.0f)    /* per unit of distance closed */
+#define W_VISIBLE    (100.0f)  /* per second the target is visible */
+#define W_FORWARD    (10.0f)   /* per second at full forward input */
+#define W_EDGE       (50.0f)   /* per second, per sensor that sees a drop */
+#define W_PITCH      (20.0f)   /* per second at max excess pitch */
+#define W_YAW        (10.0f)   /* per second at max turn rate */
+#define W_JUMP       (5.0f)    /* per actual jump */
+#define DEATH_PENALTY (300.0f) /* per death */
 
 enum network_inputs {
     /* Target Position */
@@ -80,6 +83,10 @@ struct network_state {
     float outputs[OUTPUT_SIZE];
     vec3_t target_pos; // last known
 };
+
+extern struct network_state brains[MAX_CLIENTS];
+extern struct network *network;
+extern int network_initialized;
 
 void
 mlp_collect_input(bot_state_t *bs, struct network_state *state);

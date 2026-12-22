@@ -409,60 +409,68 @@ qaml_train_init(void)
 	network = &pool[trainer.current].network;
 }
 
-void 
+void
 qaml_train_tick(bot_state_t *bs)
 {
-	float current_distance = 0;
-	int id;
+	struct network_state *brain;
+	float *fitness;
 	playerState_t ps;
 	vec3_t d;
+	float dt, distance, pitch, edges;
+	int id, dead;
+
+	brain = &brains[bs->client];
+	fitness = &pool[trainer.current].fitness;
+	dt = bs->thinktime;
+	dead = BotIsDead(bs);
 	id = qaml_firsth(bs);
 
-	// think
-	qaml_think(bs, bs->thinktime);
-	if (id >= 0 && BotAI_GetClientState(id, &ps)) {
-		float pitch;
-		VectorSubtract(ps.origin, bs->origin, d);
-		current_distance = VectorLength(d);
-		// calculate fitness
-		// currently training bot to follow player and not die
-		if (BotIsDead(bs) && !trainer.was_dead) // on dying
-			pool[trainer.current].fitness -= DEATH_PENALTY;
-		if (trainer.was_dead && !BotIsDead(bs)) // on respawning
-			trainer.previous_distance = current_distance;
+	qaml_think(bs, dt);
 
-		trainer.was_dead = BotIsDead(bs); // check if bot died
-		// calculate fitness and reset previous distance
-		pool[trainer.current].fitness += trainer.previous_distance - current_distance; // move toward target
-		pool[trainer.current].fitness += brains[bs->client].inputs[IN_TARGET_VISIBLE] * 100 * bs->thinktime; // look at target
-		pool[trainer.current].fitness += brains[bs->client].outputs[OUT_FORWARD] * 10; // punish walking backwards and reward walking forwards
+	// currently training bot to follow player and not die
+	if (id >= 0 && BotAI_GetClientState(id, &ps)) {
+		VectorSubtract(ps.origin, bs->origin, d);
+		distance = VectorLength(d);
+
+		if (dead && !trainer.was_dead)        // just died
+			*fitness -= DEATH_PENALTY;
+		if (trainer.was_dead && !dead)        // just respawned
+			trainer.previous_distance = distance;
+		trainer.was_dead = dead;
+
+		edges = brain->inputs[IN_EDGE_FRONT]
+			+ brain->inputs[IN_EDGE_RIGHT]
+			+ brain->inputs[IN_EDGE_LEFT]
+			+ brain->inputs[IN_EDGE_FRONT_RIGHT]
+			+ brain->inputs[IN_EDGE_FRONT_LEFT];
 		pitch = fabs(AngleSubtract(bs->viewangles[PITCH], 0.0f));
-		if (pitch > 30.0f) pool[trainer.current].fitness -= ((pitch - 30.0f) / 60.0f) * 10 * bs->thinktime; // punish excessive pitch
-		pool[trainer.current].fitness -= fabs(brains[bs->client].outputs[OUT_YAW]) * 10 * bs->thinktime; // punish excessive rotation
-		pool[trainer.current].fitness -= 
-			(brains[bs->client].inputs[IN_EDGE_FRONT]
-			+ brains[bs->client].inputs[IN_EDGE_RIGHT]
-			+ brains[bs->client].inputs[IN_EDGE_LEFT]
-			+ brains[bs->client].inputs[IN_EDGE_FRONT_RIGHT]
-			+ brains[bs->client].inputs[IN_EDGE_FRONT_LEFT]) * 100; // avoid edges
-		pool->fitness -= fabs(brains[bs->client].outputs[OUT_JUMP]) * 100; // punish excessive jumping
-		trainer.previous_distance = current_distance;
+
+		*fitness += (trainer.previous_distance - distance) * W_CLOSE;           // close in on target
+		*fitness += (brain->inputs[IN_TARGET_VISIBLE] * W_VISIBLE - 0.1f) * dt; // keep target in view
+		*fitness += brain->outputs[OUT_FORWARD] * W_FORWARD * dt;               // move forward
+		*fitness -= edges * W_EDGE * dt;                                        // avoid edges
+		*fitness -= fabs(brain->outputs[OUT_YAW]) * W_YAW * dt;                 // don't spin
+		*fitness -= fabs(brain->outputs[OUT_JUMP]) * W_JUMP * dt;               // don't spam jump
+		if (pitch > 30.0f)
+			*fitness -= ((pitch - 30.0f) / 60.0f) * W_PITCH * dt;           // don't look at floor/sky
+
+		trainer.previous_distance = distance;
 	}
-	// increment episode time
-	trainer.episode_time += bs->thinktime;
-	// check for episode end
-	if (trainer.episode_time >= EPISODE_TIME) {
-		qaml_reset(bs->client);
-		trainer.fitness = pool[trainer.current].fitness;
-		if (++trainer.current == POPULATION_SIZE) {
-			qaml_next_generation();
-			return;
-		}
-		trainer.episode_time = 0;
-		trainer.previous_distance = 0;
-		trainer.was_dead = 1;
-		network = &pool[trainer.current].network;
-	}
+
+	// episode end
+	trainer.episode_time += dt;
+	if (trainer.episode_time < EPISODE_TIME)
+		return;
+
+	qaml_reset(bs->client);
+	trainer.fitness = *fitness;
+	if (++trainer.current == POPULATION_SIZE)
+		qaml_next_generation();
+
+	trainer.episode_time = 0;
+	trainer.previous_distance = 0;
+	trainer.was_dead = 1;
+	network = &pool[trainer.current].network;
 }
 
 static void
