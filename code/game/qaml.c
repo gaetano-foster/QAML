@@ -138,7 +138,7 @@ edge_sensor(bot_state_t *bs,
 		bs->entitynum, MASK_PLAYERSOLID & ~CONTENTS_BODY);
 
 	if (tr.startsolid || tr.allsolid)
-		return 1.0f;
+		return 0.0f;
 
 	return tr.fraction == 1.0f ? 1.0f : 0.0f;
 }
@@ -299,7 +299,7 @@ mlp_init(struct network *network)
 	}
 
 	// hidden -> output
-	scale = sqrt(6.0f / (HIDDEN_SIZE + OUTPUT_SIZE));
+	scale = 0.1f * sqrt(6.0f / (HIDDEN_SIZE + OUTPUT_SIZE)); // outputs start smaller
 
 	for (i = 0; i < OUTPUT_SIZE; i++) {
 		network->output_biases[i] = 0.0f;
@@ -417,6 +417,7 @@ qaml_train_tick(bot_state_t *bs)
 	playerState_t ps;
 	vec3_t d;
 	float dt, distance, pitch, edges;
+	float fwd, right, len;
 	int id, dead;
 
 	brain = &brains[bs->client];
@@ -445,12 +446,15 @@ qaml_train_tick(bot_state_t *bs)
 			+ brain->inputs[IN_EDGE_FRONT_LEFT];
 		pitch = fabs(AngleSubtract(bs->viewangles[PITCH], 0.0f));
 
-		*fitness += (trainer.previous_distance - distance) * W_CLOSE;           // close in on target
-		*fitness += (brain->inputs[IN_TARGET_VISIBLE] * W_VISIBLE - 0.1f) * dt; // keep target in view
-		*fitness += brain->outputs[OUT_FORWARD] * W_FORWARD * dt;               // move forward
-		*fitness -= edges * W_EDGE * dt;                                        // avoid edges
-		*fitness -= fabs(brain->outputs[OUT_YAW]) * W_YAW * dt;                 // don't spin
-		*fitness -= fabs(brain->outputs[OUT_JUMP]) * W_JUMP * dt;               // don't spam jump
+		*fitness += (trainer.previous_distance - distance) * W_CLOSE;		// close in on target
+		fwd = brain->inputs[IN_TARGET_FORWARD];
+		right = brain->inputs[IN_TARGET_RIGHT];
+		len = sqrt(fwd * fwd + right * right);
+		if (len > 0.0f)
+			*fitness += (fwd / len) * W_FACING * dt;						// face the target
+		*fitness -= edges * W_EDGE * dt;									// avoid edges
+		*fitness -= fabs(brain->outputs[OUT_YAW]) * W_YAW * dt;				// don't spin
+		*fitness -= fabs(brain->outputs[OUT_JUMP]) * W_JUMP * dt;			// don't spam jump
 		if (pitch > 30.0f)
 			*fitness -= ((pitch - 30.0f) / 60.0f) * W_PITCH * dt;           // don't look at floor/sky
 
